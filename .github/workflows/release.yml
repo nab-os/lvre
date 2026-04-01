@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"           # triggers on v1.0.0, v2.3.1, etc.
+
+permissions:
+  contents: write      # needed to create GitHub Releases
+
+jobs:
+  build:
+    name: Build – ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact_name: lvre          # binary name produced by cargo
+            asset_name: lvre-linux-x86_64
+            archive_ext: tar.gz
+          - os: windows-latest
+            artifact_name: lvre.exe
+            asset_name: lvre-windows-x86_64
+            archive_ext: zip
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      # ── Linux: pack as .tar.gz ──────────────────────────────────────────
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cp target/release/${{ matrix.artifact_name }} .
+          tar -czf ${{ matrix.asset_name }}.tar.gz ${{ matrix.artifact_name }}
+
+      # ── Windows: pack as .zip ───────────────────────────────────────────
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item "target\release\${{ matrix.artifact_name }}" -Destination "."
+          Compress-Archive -Path "${{ matrix.artifact_name }}" `
+                           -DestinationPath "${{ matrix.asset_name }}.zip"
+
+      # ── Upload raw binary ───────────────────────────────────────────────
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.asset_name }}
+          path: target/release/${{ matrix.artifact_name }}
+
+      # ── Upload archive artifact ─────────────────────────────────────────
+      - name: Upload archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.asset_name }}
+          path: ${{ matrix.asset_name }}.${{ matrix.archive_ext }}
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**
+          generate_release_notes: true  # auto-fills changelog from commits
